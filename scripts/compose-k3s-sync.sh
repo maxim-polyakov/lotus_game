@@ -373,7 +373,7 @@ fi
 project_dir=$(cd "$project_dir" && pwd)
 source "$project_dir/scripts/k3s-storage.sh"
 
-for command in docker k3s python3 flock ssh scp hostname; do
+for command in docker k3s python3 flock; do
   command -v "$command" >/dev/null 2>&1 || die "required command not found: $command"
 done
 
@@ -672,47 +672,9 @@ for row in "${sync_services[@]}"; do
     docker image tag "$source_image" "$immutable_image"
     docker push "$immutable_image" || die "docker push failed for $immutable_image"
   else
-    log "importing $source_image as $immutable_image on all main workload nodes"
+    log "importing $source_image as $immutable_image"
     docker image tag "$source_image" "$immutable_image"
-
-    image_tar=$(mktemp "/tmp/compose-k3s-image.XXXXXX.tar")
-    remote_tar="/tmp/compose-k3s-${kube_project}-${service}-${short_id}.tar"
-    if ! docker image save --output "$image_tar" "$immutable_image"; then
-      rm -f "$image_tar"
-      die "docker image save failed for $immutable_image"
-    fi
-    if ! "${k3s_ctr[@]}" -n k8s.io images import "$image_tar"; then
-      rm -f "$image_tar"
-      die "local k3s image import failed for $immutable_image"
-    fi
-
-    local_ips=" $(hostname -I 2>/dev/null || true) "
-    mapfile -t main_node_ips < <(
-      "${kube[@]}" get nodes -l baxic.ru/workload-pool=main -o json |
-        python3 -c 'import json,sys; data=json.load(sys.stdin); print("\n".join(a["address"] for n in data["items"] for a in n["status"]["addresses"] if a["type"] == "InternalIP"))'
-    )
-    ((${#main_node_ips[@]} > 0)) || {
-      rm -f "$image_tar"
-      die "no nodes found in baxic.ru/workload-pool=main"
-    }
-
-    for node_ip in "${main_node_ips[@]}"; do
-      [[ "$local_ips" == *" $node_ip "* ]] && continue
-      log "copying $immutable_image to main workload node $node_ip"
-      if ! scp -q -o BatchMode=yes -o ConnectTimeout=15 \
-          -o StrictHostKeyChecking=accept-new \
-          "$image_tar" "baxic@${node_ip}:${remote_tar}"; then
-        rm -f "$image_tar"
-        die "image copy failed for node $node_ip"
-      fi
-      if ! ssh -o BatchMode=yes -o ConnectTimeout=15 \
-          -o StrictHostKeyChecking=accept-new "baxic@${node_ip}" \
-          "sudo -n /usr/local/bin/k3s ctr -n k8s.io images import '$remote_tar'; rc=\$?; rm -f '$remote_tar'; exit \$rc"; then
-        rm -f "$image_tar"
-        die "remote k3s image import failed for node $node_ip"
-      fi
-    done
-    rm -f "$image_tar"
+    docker image save "$immutable_image" | "${k3s_ctr[@]}" -n k8s.io images import -
   fi
 
   container=$("${kube[@]}" get deployment "$deployment" -n "$namespace" \
