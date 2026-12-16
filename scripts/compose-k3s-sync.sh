@@ -687,7 +687,7 @@ for row in "${sync_services[@]}"; do
     -p='[{"op":"replace","path":"/spec/template/spec/nodeSelector","value":{"baxic.ru/workload-pool":"main"}}]' \
     >/dev/null
   "${kube[@]}" patch deployment "$deployment" -n "$namespace" --type merge \
-    -p '{"spec":{"template":{"metadata":{"labels":{"baxic.ru/workload-pool":"main"}},"spec":{"imagePullSecrets":[{"name":"ghcr-pull"}],"topologySpreadConstraints":[{"maxSkew":1,"topologyKey":"kubernetes.io/hostname","whenUnsatisfiable":"ScheduleAnyway","labelSelector":{"matchLabels":{"baxic.ru/workload-pool":"main"}}}]}}}}' \
+    -p '{"spec":{"template":{"metadata":{"labels":{"baxic.ru/workload-pool":"main"}},"spec":{"topologySpreadConstraints":[{"maxSkew":1,"topologyKey":"kubernetes.io/hostname","whenUnsatisfiable":"ScheduleAnyway","labelSelector":{"matchLabels":{"baxic.ru/workload-pool":"main"}}}]}}}}' \
     >/dev/null
 
   hostport_patch=$(
@@ -709,6 +709,13 @@ print(json.dumps(patch, separators=(",", ":")))
   if [[ "$hostport_patch" != "[]" ]]; then
     "${kube[@]}" patch deployment "$deployment" -n "$namespace" --type=json \
       -p "$hostport_patch" >/dev/null
+  fi
+
+  # Drop GHCR pull secrets — this project deploys via local containerd import.
+  if "${kube[@]}" get deployment "$deployment" -n "$namespace" \
+    -o jsonpath='{.spec.template.spec.imagePullSecrets}' | grep -q .; then
+    "${kube[@]}" patch deployment "$deployment" -n "$namespace" --type=json \
+      -p='[{"op":"remove","path":"/spec/template/spec/imagePullSecrets"}]' >/dev/null || true
   fi
 
   # hostPort workloads cannot use maxSurge on a single pinned node.
